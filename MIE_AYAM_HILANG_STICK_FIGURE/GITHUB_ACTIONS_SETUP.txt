@@ -1,0 +1,21 @@
+RENDER MP4 VIA GITHUB ACTIONS (ANDROID)
+
+This project ZIP is the render source. GitHub Actions does not run a workflow stored inside a ZIP automatically. Do this once:
+
+1. Create a GitHub repository.
+2. Upload this exact ZIP to the repository ROOT, with this exact filename:
+   MIE_AYAM_HILANG_STICK_FIGURE_PROJECT.zip
+   Do not extract it before uploading.
+3. In the repository, open Add file > Create new file.
+4. Set the filename to:
+   .github/workflows/render.yml
+5. Copy the full contents of GITHUB_ACTIONS_WORKFLOW.yml (included in this ZIP) into that new file and commit it.
+6. Open the repository's Actions tab.
+7. Select "Render Mie Ayam Hilang MP4" > Run workflow > Run workflow.
+8. Wait for the green success check.
+9. Open the completed run, scroll to Artifacts, and download "mie-ayam-hilang-mp4".
+10. Extract the downloaded artifact ZIP on your Android phone. It contains mie_ayam_hilang.mp4.
+
+The workflow uses GitHub-hosted Ubuntu, installs FFmpeg/Chromium and the Python word-alignment model, then runs the supplied stick-figure engine with the included ElevenLabs voice-over. The first run can take a while because it downloads dependencies and the alignment model.
+
+If the repository is private, GitHub Actions usage is subject to your account's included minutes and storage limits. Keep the repository private if you do not want the source/voice-over publicly visible.
