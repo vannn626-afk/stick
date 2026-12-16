@@ -4,13 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       workers:
-        description: 'Jumlah worker render (1 lebih ringan, 2 lebih cepat)'
+        description: 'Worker render (gunakan 1 untuk stabilitas)'
         required: true
         type: choice
-        default: '2'
-        options:
-          - '1'
-          - '2'
+        default: '1'
+        options: ['1', '2']
 
 permissions:
   contents: read
@@ -93,24 +91,47 @@ jobs:
           test -s "$MODEL_DIR/decoder.int8.onnx"
           test -s "$MODEL_DIR/joiner.int8.onnx"
 
-      - name: Prepare engine path and render MP4
+      - name: Prepare engine path and render MP4 (show detailed errors)
         shell: bash
         env:
           RENDER_WORKERS: ${{ inputs.workers }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           cd "$PROJECT_DIR"
           mkdir -p .agents
           if [ ! -e .agents/kit ]; then ln -s ../kit .agents/kit; fi
-          WORKERS="${RENDER_WORKERS:-2}" bash .agents/skills/stick-figure/engine/make.sh \
+          WORKERS="${RENDER_WORKERS:-1}" bash .agents/skills/stick-figure/engine/make.sh \
             "$PWD/reels/mie_ayam_hilang" \
             "$PWD/reels/mie_ayam_hilang/audio/vo_el.mp3"
+          status=$?
+          echo "RENDER_EXIT_CODE=$status"
+          echo "===== RENDER SEGMENT LOGS ====="
+          shopt -s nullglob
+          logs=(reels/mie_ayam_hilang/seg/log*.txt)
+          if ((${#logs[@]})); then
+            for f in "${logs[@]}"; do echo "===== $f ====="; cat "$f"; done
+          else
+            echo "No seg/log*.txt files were created."
+          fi
+          echo "===== RENDER OUTPUT FILES ====="
+          find reels/mie_ayam_hilang -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           test -s reels/mie_ayam_hilang/mie_ayam_hilang.mp4
 
       - name: Upload final MP4
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: mie-ayam-hilang-mp4
           path: ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/reels/mie_ayam_hilang/mie_ayam_hilang.mp4
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload render diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mie-ayam-hilang-render-logs
+          path: ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/reels/mie_ayam_hilang/seg/log*.txt
+          if-no-files-found: ignore
           retention-days: 7
