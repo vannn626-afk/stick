@@ -1,14 +1,17 @@
+
 name: Render Mie Ayam Hilang MP4
 
 on:
   workflow_dispatch:
     inputs:
       workers:
-        description: 'Worker render (gunakan 1 untuk stabilitas)'
+        description: 'Worker render'
         required: true
         type: choice
         default: '1'
-        options: ['1', '2']
+        options:
+          - '1'
+          - '2'
 
 permissions:
   contents: read
@@ -21,6 +24,7 @@ jobs:
   render:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,12 +33,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           ARCHIVE="$GITHUB_WORKSPACE/MIE_AYAM_HILANG_STICK_FIGURE_PROJECT.zip"
-          test -f "$ARCHIVE" || { echo "Archive not found: $ARCHIVE"; exit 1; }
+
+          test -f "$ARCHIVE" || {
+            echo "ERROR: Project ZIP not found."
+            exit 1
+          }
+
           mkdir -p "$RUNNER_TEMP/mie-ayam-project"
-          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/mie-ayam-project"
+
+          unzip -q "$ARCHIVE" \
+            -d "$RUNNER_TEMP/mie-ayam-project"
+
           PROJECT_DIR="$RUNNER_TEMP/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE"
+
           test -f "$PROJECT_DIR/PROJECT_INFO.json"
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Set up Node.js
@@ -53,7 +68,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-1.49.1
 
-      - name: Cache word-alignment model
+      - name: Cache word alignment model
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/kit/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
@@ -63,59 +78,137 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           sudo apt-get update
+
           sudo apt-get install -y ffmpeg
+
           cd "$PROJECT_DIR/kit"
+
           npm ci --no-audit --no-fund
+
           npx playwright install --with-deps chromium
 
       - name: Install Python alignment dependencies and model
         shell: bash
         run: |
           set -euo pipefail
+
           cd "$PROJECT_DIR"
+
           python -m venv kit/.venv
+
           kit/.venv/bin/python -m pip install --upgrade pip
-          kit/.venv/bin/python -m pip install numpy scipy soundfile sherpa-onnx
-          MODEL_NAME=sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+
+          kit/.venv/bin/python -m pip install \
+            numpy scipy soundfile sherpa-onnx
+
+          MODEL_NAME="sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
           MODEL_DIR="kit/models/$MODEL_NAME"
+
           if [ ! -s "$MODEL_DIR/tokens.txt" ]; then
             mkdir -p kit/models
+
             curl -fL --retry 4 --retry-delay 3 \
               "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_NAME.tar.bz2" \
               -o "$RUNNER_TEMP/$MODEL_NAME.tar.bz2"
-            tar -xjf "$RUNNER_TEMP/$MODEL_NAME.tar.bz2" -C kit/models
+
+            tar -xjf "$RUNNER_TEMP/$MODEL_NAME.tar.bz2" \
+              -C kit/models
           fi
+
           test -s "$MODEL_DIR/tokens.txt"
           test -s "$MODEL_DIR/encoder.int8.onnx"
           test -s "$MODEL_DIR/decoder.int8.onnx"
           test -s "$MODEL_DIR/joiner.int8.onnx"
 
-      - name: Prepare engine path and render MP4 (show detailed errors)
+      - name: Stage Stick Figure web runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+
+          SOURCE=".agents/skills/stick-figure/web"
+          TARGET="reels/mie_ayam_hilang/web"
+
+          echo "Checking skill web template..."
+
+          test -f "$SOURCE/index.html"
+
+          mkdir -p "$TARGET"
+
+          # Copy missing runtime files.
+          # Keep existing custom animation files unchanged.
+          cp -an "$SOURCE/." "$TARGET/"
+
+          echo "Checking render runtime..."
+
+          test -s "$TARGET/index.html"
+          test -s "$TARGET/main.js"
+          test -s "$TARGET/shots.js"
+
+          echo "Runtime files:"
+          find "$TARGET" -maxdepth 2 -type f -print
+
+      - name: Prepare engine and render MP4
         shell: bash
         env:
           RENDER_WORKERS: ${{ inputs.workers }}
         run: |
           set -uo pipefail
+
           cd "$PROJECT_DIR"
+
           mkdir -p .agents
-          if [ ! -e .agents/kit ]; then ln -s ../kit .agents/kit; fi
-          WORKERS="${RENDER_WORKERS:-1}" bash .agents/skills/stick-figure/engine/make.sh \
-            "$PWD/reels/mie_ayam_hilang" \
-            "$PWD/reels/mie_ayam_hilang/audio/vo_el.mp3"
-          status=$?
-          echo "RENDER_EXIT_CODE=$status"
-          echo "===== RENDER SEGMENT LOGS ====="
-          shopt -s nullglob
-          logs=(reels/mie_ayam_hilang/seg/log*.txt)
-          if ((${#logs[@]})); then
-            for f in "${logs[@]}"; do echo "===== $f ====="; cat "$f"; done
-          else
-            echo "No seg/log*.txt files were created."
+
+          if [ ! -e .agents/kit ]; then
+            ln -s ../kit .agents/kit
           fi
-          echo "===== RENDER OUTPUT FILES ====="
-          find reels/mie_ayam_hilang -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort
-          if [ "$status" -ne 0 ]; then exit "$status"; fi
+
+          echo "Checking audio..."
+          test -s reels/mie_ayam_hilang/audio/vo_el.mp3
+
+          echo "Checking web runtime..."
+          test -s reels/mie_ayam_hilang/web/index.html
+
+          echo "Starting render..."
+
+          WORKERS="${RENDER_WORKERS:-1}" \
+            bash .agents/skills/stick-figure/engine/make.sh \
+            "$PWD/reels/mie_ayam_hilang" \
+            "$PWD/reels/mie_ayam_hilang/audio/vo_el.mp3" \
+            2>&1 | tee "$RUNNER_TEMP/mie-ayam-render.log"
+
+          status=${PIPESTATUS[0]}
+
+          echo "Render exit code: $status"
+
+          echo "===== SEGMENT LOGS ====="
+
+          shopt -s nullglob
+
+          logs=(reels/mie_ayam_hilang/seg/log*.txt)
+
+          if ((${#logs[@]})); then
+            for f in "${logs[@]}"; do
+              echo "===== $f ====="
+              cat "$f"
+            done
+          else
+            echo "No segment logs found."
+          fi
+
+          echo "===== OUTPUT FILES ====="
+
+          find reels/mie_ayam_hilang \
+            -maxdepth 3 -type f \
+            -printf '%p (%s bytes)\n' | sort
+
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
           test -s reels/mie_ayam_hilang/mie_ayam_hilang.mp4
 
       - name: Upload final MP4
@@ -132,6 +225,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mie-ayam-hilang-render-logs
-          path: ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/reels/mie_ayam_hilang/seg/log*.txt
+          path: |
+            ${{ runner.temp }}/mie-ayam-render.log
+            ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/reels/mie_ayam_hilang/seg/log*.txt
           if-no-files-found: ignore
           retention-days: 7
