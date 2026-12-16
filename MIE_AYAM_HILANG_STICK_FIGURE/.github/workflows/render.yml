@@ -1,0 +1,116 @@
+name: Render Mie Ayam Hilang MP4
+
+on:
+  workflow_dispatch:
+    inputs:
+      workers:
+        description: 'Jumlah worker render (1 lebih ringan, 2 lebih cepat)'
+        required: true
+        type: choice
+        default: '2'
+        options:
+          - '1'
+          - '2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mie-ayam-hilang-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract animation project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="$GITHUB_WORKSPACE/MIE_AYAM_HILANG_STICK_FIGURE_PROJECT.zip"
+          test -f "$ARCHIVE" || { echo "Archive not found: $ARCHIVE"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/mie-ayam-project"
+          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/mie-ayam-project"
+          PROJECT_DIR="$RUNNER_TEMP/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE"
+          test -f "$PROJECT_DIR/PROJECT_INFO.json"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-1.49.1
+
+      - name: Cache word-alignment model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/kit/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+          key: ${{ runner.os }}-parakeet-tdt-0.6b-v2-int8-v1
+
+      - name: Install system and Node dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          cd "$PROJECT_DIR/kit"
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Install Python alignment dependencies and model
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          python -m venv kit/.venv
+          kit/.venv/bin/python -m pip install --upgrade pip
+          kit/.venv/bin/python -m pip install numpy scipy soundfile sherpa-onnx
+          MODEL_NAME=sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+          MODEL_DIR="kit/models/$MODEL_NAME"
+          if [ ! -s "$MODEL_DIR/tokens.txt" ]; then
+            mkdir -p kit/models
+            curl -fL --retry 4 --retry-delay 3 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_NAME.tar.bz2" \
+              -o "$RUNNER_TEMP/$MODEL_NAME.tar.bz2"
+            tar -xjf "$RUNNER_TEMP/$MODEL_NAME.tar.bz2" -C kit/models
+          fi
+          test -s "$MODEL_DIR/tokens.txt"
+          test -s "$MODEL_DIR/encoder.int8.onnx"
+          test -s "$MODEL_DIR/decoder.int8.onnx"
+          test -s "$MODEL_DIR/joiner.int8.onnx"
+
+      - name: Prepare engine path and render MP4
+        shell: bash
+        env:
+          RENDER_WORKERS: ${{ inputs.workers }}
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          mkdir -p .agents
+          if [ ! -e .agents/kit ]; then ln -s ../kit .agents/kit; fi
+          WORKERS="${RENDER_WORKERS:-2}" bash .agents/skills/stick-figure/engine/make.sh \
+            "$PWD/reels/mie_ayam_hilang" \
+            "$PWD/reels/mie_ayam_hilang/audio/vo_el.mp3"
+          test -s reels/mie_ayam_hilang/mie_ayam_hilang.mp4
+
+      - name: Upload final MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mie-ayam-hilang-mp4
+          path: ${{ runner.temp }}/mie-ayam-project/MIE_AYAM_HILANG_STICK_FIGURE/reels/mie_ayam_hilang/mie_ayam_hilang.mp4
+          if-no-files-found: error
+          retention-days: 7
